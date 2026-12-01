@@ -2,7 +2,6 @@ import 'dotenv/config';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { logger } from '../utils/logger';
 
 export interface BotConfig {
   discordToken: string;
@@ -85,10 +84,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): BotConfig {
   }
   if (dashboardEnabled && !dashboardSessionSecret) {
     dashboardSessionSecret = crypto.randomBytes(32).toString('hex');
-    logger.warn(
-      'DASHBOARD_SESSION_SECRET not set; auto-generated a random secret. ' +
-        'Sessions will be invalidated on restart.',
-    );
   }
 
   const databasePath = optionalEnv(env, 'DATABASE_PATH', 'data/nexus.db');
