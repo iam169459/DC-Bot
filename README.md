@@ -91,22 +91,18 @@ cp .env.example .env
 | `DISCORD_GUILD_ID` | (none) | Guild ID for instant command registration |
 | `AI_API_BASE_URL` | `https://integrate.api.nvidia.com/v1` | AI API base URL |
 | `AI_MODEL` | `auto` | Model name, or `auto` to pick the best available chat model |
-| `AI_FALLBACK_MODELS` | `nvidia/nemotron-3.5-bolt-e4b` | Comma-separated fallback models (`AI_FALLBACK_MODEL` also works) |
+| `AI_FALLBACK_MODELS` | `nvidia/nemotron-3.5-bolt-e4b` | Comma-separated fallback models |
 | `AI_AUTO_ROUTE` | `true` | Automatically route around retired, rate-limited, or failing models |
-| `AI_AUTO_SCAN_MODELS` | `false` | Also scan the catalog when a specific `AI_MODEL` is pinned |
-| `AI_TEMPERATURE` | `0.85` | Response creativity (0.0–2.0) |
-| `AI_TIMEOUT_MS` | `60000` | AI request timeout in milliseconds |
-| `AI_MAX_TOKENS` | `1200` | Maximum tokens per AI response |
-| `AI_PROACTIVE_ENABLED` | `true` | Allow the bot to start conversations on its own |
-| `AI_PROACTIVE_INTERVAL_MS` | `300000` | Proactive message interval in milliseconds |
 | `DASHBOARD_ENABLED` | `false` | Enable web dashboard |
-| `DASHBOARD_HOST` | `0.0.0.0` | Dashboard bind host (use `127.0.0.1` for local-only access) |
+| `DASHBOARD_HOST` | `0.0.0.0` | Dashboard bind host |
 | `DASHBOARD_PORT` | `3000` | Dashboard port |
 | `DASHBOARD_PASSWORD` | (none) | Dashboard login password |
 | `DASHBOARD_SESSION_SECRET` | (none) | Session secret for dashboard cookies |
 | `DATABASE_PATH` | `data/nexus.db` | SQLite database file |
 | `LOG_LEVEL` | `info` | Log level (debug, info, warn, error) |
 | `OWNER_IDS` | (none) | Comma-separated Discord user IDs for owner commands |
+
+*Additional AI tuning variables (rarely needed):* `AI_TEMPERATURE` (0.85), `AI_MAX_TOKENS` (1200), `AI_TIMEOUT_MS` (60000), `AI_PROACTIVE_ENABLED` (true), `AI_PROACTIVE_INTERVAL_MS` (300000), `AI_AUTO_SCAN_MODELS` (false).
 
 **Never commit `.env` or share your credentials.**
 
