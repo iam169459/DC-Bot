@@ -893,6 +893,51 @@ export function dashboardHtml(): string {
           </section>
         </div>
 
+        <section class="section" id="update">
+          <div class="section-head">
+            <h2>Updates</h2>
+            <p>Pull the latest changes from GitHub, build, and restart.</p>
+          </div>
+          <div class="panel">
+            <div class="panel-head">
+              <div>
+                <h3>Git status</h3>
+                <p id="gitStatusText">Checking&#8230;</p>
+              </div>
+              <div class="toolbar">
+                <span class="count-badge" id="gitBehind">&#8212;</span>
+                <button class="btn btn-secondary btn-sm" type="button" id="checkUpdateBtn">Check</button>
+              </div>
+            </div>
+            <div class="panel-body">
+              <div class="form-grid">
+                <div class="field">
+                  <label>Current branch</label>
+                  <input class="control" type="text" id="gitBranch" readonly />
+                </div>
+                <div class="field">
+                  <label>Current commit</label>
+                  <input class="control" type="text" id="gitCommit" readonly />
+                </div>
+                <div class="field full">
+                  <label>Remote URL</label>
+                  <input class="control" type="text" id="gitRemote" readonly />
+                </div>
+              </div>
+              <div class="form-actions">
+                <div class="actions-row">
+                  <button class="btn btn-danger" type="button" id="applyUpdateBtn" disabled>Apply update & restart</button>
+                </div>
+                <div class="test-result hidden" id="updateResult" role="status"></div>
+              </div>
+              <div class="hint" style="margin-top: 10px;">
+                <strong>Note:</strong> After a successful update, the bot process must be restarted externally (PM2, systemd, Docker).
+                If using PM2: <code>pm2 restart nexus-bot</code>
+              </div>
+            </div>
+          </div>
+        </section>
+
         <section class="section" id="system" style="margin-top: 26px;">
           <div class="section-head">
             <h2>System</h2>
@@ -1179,6 +1224,87 @@ export function dashboardHtml(): string {
       }
     }
 
+    async function loadUpdateStatus() {
+      try {
+        var res = await apiRequest('/api/update/status');
+        if (!res.ok) return;
+        var data = await res.json();
+        document.getElementById('gitBranch').value = data.branch || '—';
+        document.getElementById('gitCommit').value = data.commit || '—';
+        document.getElementById('gitRemote').value = data.remoteUrl || '—';
+        var behind = data.behind || 0;
+        document.getElementById('gitBehind').textContent = behind + ' commit' + (behind !== 1 ? 's' : '') + ' behind';
+        var statusText = document.getElementById('gitStatusText');
+        var applyBtn = document.getElementById('applyUpdateBtn');
+        if (data.updateInProgress) {
+          statusText.textContent = 'Update in progress…';
+          applyBtn.disabled = true;
+        } else if (behind > 0) {
+          statusText.textContent = 'Updates available';
+          applyBtn.disabled = false;
+        } else {
+          statusText.textContent = 'Up to date';
+          applyBtn.disabled = true;
+        }
+        if (data.lastUpdate) {
+          var resultEl = document.getElementById('updateResult');
+          resultEl.className = 'test-result ' + (data.lastUpdate.success ? '' : 'is-error');
+          resultEl.textContent = 'Last update: ' + new Date(data.lastUpdate.timestamp).toLocaleTimeString() + ' — ' +
+            (data.lastUpdate.success ? 'Success' : 'Failed: ' + data.lastUpdate.output);
+          resultEl.classList.remove('hidden');
+        }
+      } catch (err) {
+        console.error('Failed to load update status:', err);
+      }
+    }
+
+    async function checkUpdates() {
+      var btn = document.getElementById('checkUpdateBtn');
+      if (btn) btn.disabled = true;
+      try {
+        var res = await apiRequest('/api/update/check', { method: 'POST' });
+        if (res.ok) {
+          showToast('Update check complete', 'success');
+          await loadUpdateStatus();
+        }
+      } catch (err) {
+        console.error('Failed to check updates:', err);
+        showToast('Failed to check updates', 'error');
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
+    async function applyUpdate() {
+      var btn = document.getElementById('applyUpdateBtn');
+      var resultEl = document.getElementById('updateResult');
+      if (btn) btn.disabled = true;
+      resultEl.className = 'test-result hidden';
+      try {
+        var res = await apiRequest('/api/update/apply', { method: 'POST' });
+        var data = await res.json();
+        if (data.success) {
+          resultEl.className = 'test-result';
+          resultEl.textContent = 'Update applied successfully. Restart required: ' + (data.restartRequired ? 'Yes' : 'No');
+          showToast('Update applied. Restart the bot process.', 'success');
+        } else {
+          resultEl.className = 'test-result is-error';
+          resultEl.textContent = 'Update failed: ' + data.output;
+          showToast('Update failed', 'error');
+        }
+        resultEl.classList.remove('hidden');
+        await loadUpdateStatus();
+      } catch (err) {
+        console.error('Failed to apply update:', err);
+        resultEl.className = 'test-result is-error';
+        resultEl.textContent = 'Update request failed';
+        resultEl.classList.remove('hidden');
+        showToast('Update request failed', 'error');
+      } finally {
+        if (btn) btn.disabled = true;
+      }
+    }
+
     async function loadLogs() {
       var button = document.getElementById('refreshLogs');
       if (button) button.disabled = true;
@@ -1351,6 +1477,8 @@ export function dashboardHtml(): string {
     document.getElementById('topTestAiBtn').addEventListener('click', function () { testAI(this); });
     document.getElementById('refreshModelsBtn').addEventListener('click', function () { loadModels(this); });
     document.getElementById('refreshLogs').addEventListener('click', loadLogs);
+    document.getElementById('checkUpdateBtn').addEventListener('click', checkUpdates);
+    document.getElementById('applyUpdateBtn').addEventListener('click', applyUpdate);
     document.getElementById('modelSearch').addEventListener('input', function (event) {
       modelQuery = event.target.value;
       renderModels();
@@ -1361,10 +1489,12 @@ export function dashboardHtml(): string {
     loadSettings();
     loadModels();
     loadSystemInfo();
+    loadUpdateStatus();
     loadLogs();
     loadCommands();
     setInterval(loadStatus, 10000);
     setInterval(loadLogs, 30000);
+    setInterval(loadUpdateStatus, 60000);
   </script>
 </body>
 </html>`;

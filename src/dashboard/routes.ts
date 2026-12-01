@@ -5,6 +5,7 @@ import { Database, addAuditLog, getRecentAuditLogs } from '../database';
 import { requireAuth } from './auth';
 import { aiClient } from '../ai/client';
 import { AISettings, AISettingsPatch, getAISettings, updateAISettings } from '../settings';
+import { execSync } from 'node:child_process';
 
 class BadRequest extends Error {}
 
@@ -58,6 +59,39 @@ function publicSettings(settings: AISettings): Record<string, unknown> {
   };
 }
 
+function getGitInfo(): { branch: string; commit: string; remoteUrl: string; behind: number } {
+  try {
+    const branch = execSync('git rev-parse --abbrev-ref HEAD', { encoding: 'utf8' }).trim();
+    const commit = execSync('git rev-parse --short HEAD', { encoding: 'utf8' }).trim();
+    const remoteUrl = execSync('git config --get remote.origin.url', { encoding: 'utf8' }).trim();
+    
+    execSync('git fetch origin --quiet', { stdio: 'ignore' });
+    const behindOutput = execSync(`git rev-list HEAD..origin/${branch} --count`, { encoding: 'utf8' }).trim();
+    const behind = parseInt(behindOutput, 10) || 0;
+    
+    return { branch, commit, remoteUrl, behind };
+  } catch {
+    return { branch: 'unknown', commit: 'unknown', remoteUrl: '', behind: 0 };
+  }
+}
+
+function runUpdate(): { success: boolean; output: string } {
+  try {
+    let output = execSync('git pull origin', { encoding: 'utf8', timeout: 60000 });
+    output += '\n' + execSync('npm ci', { encoding: 'utf8', timeout: 120000 });
+    output += '\n' + execSync('npm run build', { encoding: 'utf8', timeout: 120000 });
+    return { success: true, output };
+  } catch (err) {
+    return { 
+      success: false, 
+      output: err instanceof Error ? err.message : String(err) 
+    };
+  }
+}
+
+let updateInProgress = false;
+let lastUpdateResult: { success: boolean; output: string; timestamp: number } | null = null;
+
 export function registerDashboardRoutes(
   router: Router,
   client: NexusClient,
@@ -69,7 +103,6 @@ export function registerDashboardRoutes(
     next();
   });
 
-  // Get all AI settings (API key is never returned).
   router.get('/settings/ai', requireAuth, (_req: Request, res: Response) => {
     const settings = getAISettings(db);
     res.json({
@@ -79,7 +112,6 @@ export function registerDashboardRoutes(
     });
   });
 
-  // Update any subset of AI settings.
   router.post('/settings/ai', requireAuth, (req: Request, res: Response) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
 
@@ -149,7 +181,6 @@ export function registerDashboardRoutes(
     }
   });
 
-  // Discover the provider's model catalog on demand.
   router.get('/models', requireAuth, async (_req: Request, res: Response) => {
     const models = await aiClient.scanAvailableModels();
     res.json({
@@ -160,7 +191,6 @@ export function registerDashboardRoutes(
     });
   });
 
-  // Read-only system information.
   router.get('/settings/bot', requireAuth, (_req: Request, res: Response) => {
     res.json({
       guildId: config.discordGuildId ?? null,
@@ -176,7 +206,6 @@ export function registerDashboardRoutes(
     });
   });
 
-  // Get bot status
   router.get('/status', requireAuth, (_req: Request, res: Response) => {
     res.json({
       online: client.readyAt ? true : false,
@@ -188,7 +217,6 @@ export function registerDashboardRoutes(
     });
   });
 
-  // Get recent logs
   router.get('/logs', requireAuth, (req: Request, res: Response) => {
     const rawLimit = req.query.limit;
     const requested = typeof rawLimit === 'string' ? Number(rawLimit) : 50;
@@ -197,7 +225,6 @@ export function registerDashboardRoutes(
     res.json({ logs });
   });
 
-  // Test AI connection
   router.post('/test-ai', requireAuth, async (_req: Request, res: Response) => {
     try {
       const response = await aiClient.chat(
@@ -216,12 +243,50 @@ export function registerDashboardRoutes(
     }
   });
 
-  // Get available commands
   router.get('/commands', requireAuth, (_req: Request, res: Response) => {
     const commands = Array.from(client.commands.values()).map((c) => ({
       name: c.data.name,
       description: c.data.description,
     }));
     res.json({ commands });
+  });
+
+  // Update endpoints
+  router.get('/update/status', requireAuth, (_req: Request, res: Response) => {
+    const gitInfo = getGitInfo();
+    res.json({
+      ...gitInfo,
+      updateInProgress,
+      lastUpdate: lastUpdateResult,
+    });
+  });
+
+  router.post('/update/check', requireAuth, (_req: Request, res: Response) => {
+    const gitInfo = getGitInfo();
+    res.json(gitInfo);
+  });
+
+  router.post('/update/apply', requireAuth, (_req: Request, res: Response) => {
+    if (updateInProgress) {
+      res.status(409).json({ error: 'Update already in progress' });
+      return;
+    }
+    
+    updateInProgress = true;
+    const result = runUpdate();
+    lastUpdateResult = { ...result, timestamp: Date.now() };
+    updateInProgress = false;
+    
+    if (result.success) {
+      addAuditLog(db, 'info', 'Bot updated from GitHub via dashboard');
+    } else {
+      addAuditLog(db, 'error', `Update failed: ${result.output}`);
+    }
+    
+    res.json({ 
+      success: result.success, 
+      output: result.output,
+      restartRequired: result.success 
+    });
   });
 }
