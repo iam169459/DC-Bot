@@ -3,7 +3,7 @@ import { Database, addAuditLog, addXP } from './database';
 import { logger } from './utils/logger';
 import { client } from './bot/client';
 import { loadCommands } from './bot/loader';
-import { startDashboard } from './dashboard/server';
+import { startDashboard, stopDashboard } from './dashboard/server';
 import { aiClient } from './ai/client';
 import { AISettings, getAISettings } from './settings';
 import type { Message } from 'discord.js';
@@ -21,6 +21,7 @@ let aiResponsesEnabled = true;
 let proactiveEnabled = config.aiProactiveEnabled;
 let proactiveIntervalMs = config.aiProactiveIntervalMs;
 let proactiveTimer: NodeJS.Timeout | null = null;
+let dashboardServer: { server: import('http').Server } | null = null;
 
 function checkAIRateLimit(userId: string): boolean {
   const now = Date.now();
@@ -67,7 +68,7 @@ async function handleAIMessage(message: Message): Promise<void> {
     return;
   }
 
-  // Remove the bot mention and the word "aira" from the message content
+  // Remove the bot mention and the word "aira" from the content
   const content = message.content
     .replace(/<@!?\d+>/g, '')
     .replace(/\baira\b/gi, '')
@@ -123,19 +124,14 @@ function startProactiveLoop(): void {
       const timeSinceLastMessage = now - entry.lastMessage;
       const timeSinceLastProactive = now - entry.lastProactive;
 
-      // Only send proactive message if:
-      // - There's been user activity in the last interval window
-      // - It's been at least the interval since the last proactive message
-      // - Not too soon after the last user message (give them space)
       if (
         timeSinceLastMessage < interval * 2 &&
         timeSinceLastProactive >= interval &&
-        timeSinceLastMessage > 60_000 // at least 1 minute since last user message
+        timeSinceLastMessage > 60_000
       ) {
         const guild = client.guilds.cache.get(guildId);
         if (!guild) continue;
 
-        // Pick a text channel where the bot can send messages
         const channel = guild.channels.cache.find(
           (c) => c.isTextBased() && c.permissionsFor(guild.members.me?.id ?? '')?.has('SendMessages'),
         );
@@ -262,6 +258,11 @@ async function main(): Promise<void> {
     logger.info(`Received ${signal}, shutting down…`);
     if (proactiveTimer) clearInterval(proactiveTimer);
     addAuditLog(db, 'info', `Bot shutting down (${signal})`);
+
+    if (dashboardServer) {
+      stopDashboard(dashboardServer.server);
+    }
+
     await client.destroy();
     db.close();
     process.exit(0);
@@ -277,7 +278,7 @@ async function main(): Promise<void> {
   addAuditLog(db, 'info', `Bot logged in as ${client.user?.username ?? 'unknown'}`);
 
   if (config.dashboardEnabled) {
-    await startDashboard(client, db, (settings) => {
+    const result = await startDashboard(client, db, (settings) => {
       applyAISettings(settings);
       startProactiveLoop();
       void aiClient.initialize().catch((err: unknown) => {
@@ -287,6 +288,7 @@ async function main(): Promise<void> {
         );
       });
     });
+    dashboardServer = result;
   }
 }
 

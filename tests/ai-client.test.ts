@@ -284,6 +284,16 @@ it('falls back to secondary model when primary fails', async () => {
       text: async () => 'Rate limited',
     })
     .mockResolvedValueOnce({
+      ok: false,
+      status: 429,
+      text: async () => 'Rate limited',
+    })
+    .mockResolvedValueOnce({
+      ok: false,
+      status: 429,
+      text: async () => 'Rate limited',
+    })
+    .mockResolvedValueOnce({
       ok: true,
       json: async () => ({
         choices: [{ message: { content: 'Fallback response' } }],
@@ -298,9 +308,9 @@ it('falls back to secondary model when primary fails', async () => {
     'test-fallback-request',
   );
 
-  expect(fetchMock).toHaveBeenCalledTimes(2);
+  expect(fetchMock).toHaveBeenCalledTimes(4);
   expect(JSON.parse(fetchMock.mock.calls[0][1].body).model).toBe('test-primary');
-  expect(JSON.parse(fetchMock.mock.calls[1][1].body).model).toBe('test-fallback');
+  expect(JSON.parse(fetchMock.mock.calls[3][1].body).model).toBe('test-fallback');
   expect(response.content).toBe('Fallback response');
   expect(response.model).toBe('test-fallback');
 });
@@ -321,7 +331,8 @@ it('throws when all models fail', async () => {
   await expect(
     client.chat([{ role: 'user', content: 'Hello' }], 'test-all-fail'),
   ).rejects.toThrow(/AI API returned status 500/);
-  expect(fetchMock).toHaveBeenCalledTimes(2);
+  // 2 models × 3 attempts each = 6 calls
+  expect(fetchMock).toHaveBeenCalledTimes(6);
 });
 
 /* ============ Automatic model recovery tests ============ */

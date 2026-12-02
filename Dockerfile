@@ -12,13 +12,13 @@ WORKDIR /app
 # Set production environment
 ENV NODE_ENV="production"
 
+# Install packages needed to build node modules (for better-sqlite3)
+RUN apt-get update -qq && \
+    apt-get install --no-install-recommends -y build-essential node-gyp pkg-config python-is-python3 && \
+    rm -rf /var/lib/apt/lists/*
 
 # Throw-away build stage to reduce size of final image
 FROM base AS build
-
-# Install packages needed to build node modules
-RUN apt-get update -qq && \
-    apt-get install --no-install-recommends -y build-essential node-gyp pkg-config python-is-python3
 
 # Install node modules
 COPY package-lock.json package.json ./
@@ -33,18 +33,22 @@ RUN npm run build
 # Remove development dependencies
 RUN npm prune --omit=dev
 
-
 # Final stage for app image
 FROM base
 
-# Copy built application
-COPY --from=build /app /app
+# Create non-root user for security
+RUN groupadd -r nexus && useradd -r -g nexus -s /bin/false nexus
 
-# Setup sqlite3 on a separate volume
-RUN mkdir -p /data
+# Setup data directory on a separate volume
+RUN mkdir -p /data /app/logs && chown -R nexus:nexus /data /app/logs
 VOLUME /data
+
+# Copy built application from build stage
+COPY --from=build --chown=nexus:nexus /app /app
+
+USER nexus
 
 # Start the server by default, this can be overwritten at runtime
 EXPOSE 3000
-ENV DATABASE_URL="file:///data/sqlite.db"
-CMD [ "npm", "run", "start" ]
+ENV DATABASE_PATH="/data/nexus.db"
+CMD ["npm", "run", "start"]

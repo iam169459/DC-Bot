@@ -36,6 +36,14 @@ const MODEL_BUSY_TTL_MS = 60 * 1000; // 429/5xx: route around it for a minute
 const MODEL_RECOVERY_COOLDOWN_MS = 5 * 60 * 1000;
 // Limit the number of catalog probes made during a single recovery.
 const MODEL_RECOVERY_MAX_CANDIDATES = 3;
+// Circuit breaker: open after this many consecutive failures.
+const CIRCUIT_BREAKER_FAILURE_THRESHOLD = 3;
+// Circuit breaker: half-open after this many ms.
+const CIRCUIT_BREAKER_RESET_MS = 2 * 60 * 60 * 1000;
+// Max retry attempts for transient errors (429/5xx).
+const MAX_RETRY_ATTEMPTS = 2;
+// Base delay for exponential backoff (ms).
+const RETRY_BASE_DELAY_MS = 1000;
 // Catalog entries that are not chat-completion models.
 const NON_CHAT_MODEL_PATTERN =
   /(embed|guard|safety|nemoguard|topic-control|content-safety|retriever|nvclip|video-detector|calibration|\bpii\b|riva-translate|rerank|reward|ocr|moderation|parse|classifier)/i;
@@ -83,6 +91,10 @@ export class AIClient {
   private readonly unavailableUntil = new Map<string, number>();
   private lastRecoveryAt = 0;
   private inFlight = new Map<string, Promise<AIResponse>>();
+  // Circuit breaker state per model: { failures, openedAt, lastSuccess }
+  private readonly circuitBreaker = new Map<string, { failures: number; openedAt: number; lastSuccess: number }>();
+  // Per-model latency history (last 10 requests) for smarter routing.
+  private readonly latencyHistory = new Map<string, number[]>();
 
   constructor() {
     this.apiKey = config.aiApiKey;
@@ -301,6 +313,7 @@ export class AIClient {
   /**
    * Rough suitability score for a short, casual Discord chat. Prefers fast
    * general-purpose models and avoids code/reasoning/vision specialists.
+   * Now factors in recent latency and circuit breaker state.
    */
   private scoreModel(model: string): number {
     const id = model.toLowerCase();
@@ -316,6 +329,23 @@ export class AIClient {
     if (/(vision|vlm|\bvl\b|audio|video|omni)/.test(id)) score -= 10;
     if (/(preview|experimental|alpha|beta)/.test(id)) score -= 5;
 
+    // Factor in recent average latency (lower = better)
+    const history = this.latencyHistory.get(model);
+    if (history && history.length > 0) {
+      const avgLatency = history.reduce((a, b) => a + b, 0) / history.length;
+      if (avgLatency > 10_000) score -= 20; // very slow
+      else if (avgLatency > 5_000) score -= 10; // slow
+      else if (avgLatency < 2_000) score += 10; // fast
+    }
+
+    // Circuit breaker penalty
+    const cb = this.circuitBreaker.get(model);
+    if (cb) {
+      if (cb.failures >= CIRCUIT_BREAKER_FAILURE_THRESHOLD) {
+        score -= 100; // heavily penalize broken models
+      }
+    }
+
     return score;
   }
 
@@ -323,6 +353,20 @@ export class AIClient {
   private rankModels(models: string[]): string[] {
     return models
       .filter((m) => this.isChatModel(m))
+      .filter((m) => {
+        const cb = this.circuitBreaker.get(m);
+        // Skip models whose circuit breaker is currently open
+        if (cb && cb.failures >= CIRCUIT_BREAKER_FAILURE_THRESHOLD) {
+          const sinceOpened = Date.now() - cb.openedAt;
+          if (sinceOpened < CIRCUIT_BREAKER_RESET_MS) return false;
+          // Half-open: allow one probe
+          if (sinceOpened >= CIRCUIT_BREAKER_RESET_MS) {
+            cb.failures = 0;
+            cb.openedAt = 0;
+          }
+        }
+        return true;
+      })
       .map((model, index) => ({ model, index, score: this.scoreModel(model) }))
       .sort((a, b) => b.score - a.score || a.index - b.index)
       .map((entry) => entry.model);
@@ -350,11 +394,46 @@ export class AIClient {
     if (ttl > 0) {
       this.unavailableUntil.set(model, Date.now() + ttl);
     }
+
+    // Circuit breaker tracking
+    const cb = this.circuitBreaker.get(model) ?? { failures: 0, openedAt: 0, lastSuccess: 0 };
+    if (status === 429 || status >= 500 || missing) {
+      cb.failures += 1;
+      if (cb.failures >= CIRCUIT_BREAKER_FAILURE_THRESHOLD && cb.openedAt === 0) {
+        cb.openedAt = Date.now();
+        logger.warn(
+          `Circuit breaker opened for model ${model} after ${cb.failures} consecutive failures`,
+        );
+      }
+    }
+    this.circuitBreaker.set(model, cb);
+  }
+
+  private recordSuccess(model: string, latencyMs: number): void {
+    const cb = this.circuitBreaker.get(model);
+    if (cb) {
+      cb.failures = 0;
+      cb.openedAt = 0;
+      cb.lastSuccess = Date.now();
+    }
+
+    // Track latency (keep last 10 samples)
+    const history = this.latencyHistory.get(model) ?? [];
+    history.push(latencyMs);
+    if (history.length > 10) history.shift();
+    this.latencyHistory.set(model, history);
   }
 
   /**
-   * Send a chat completion request. Deduplicates identical in-flight requests
-   * keyed by the user message to prevent duplicate API calls.
+   * Sleep for a given number of milliseconds (used for retry backoff).
+   */
+  private sleep(ms: number): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  /**
+   * Send a chat completion request with retry + backoff and circuit breaker.
+   * Deduplicates identical in-flight requests keyed by the user message.
    */
   async chat(messages: AIMessage[], requestId: string): Promise<AIResponse> {
     const existing = this.inFlight.get(requestId);
@@ -506,101 +585,138 @@ export class AIClient {
     | { ok: true; response: AIResponse }
     | { ok: false; error: Error; missing: boolean }
   > {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), this.timeoutMs);
+    let lastError: Error | null = null;
 
-    try {
-      const response = await fetch(`${this.baseUrl}/chat/completions`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${this.apiKey}`,
-        },
-        body: JSON.stringify({
-          model,
-          messages,
-          max_tokens: this.maxTokens,
-          temperature: this.temperature,
-        }),
-        signal: controller.signal,
-      });
+    for (let attempt = 0; attempt <= MAX_RETRY_ATTEMPTS; attempt++) {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), this.timeoutMs);
+      const startTime = Date.now();
 
-      if (!response.ok) {
-        const errorText = await response.text().catch(() => '');
-        logger.error(
-          `AI API error (model ${model}): ${response.status} ${errorText}`,
-        );
+      try {
+        const response = await fetch(`${this.baseUrl}/chat/completions`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${this.apiKey}`,
+          },
+          body: JSON.stringify({
+            model,
+            messages,
+            max_tokens: this.maxTokens,
+            temperature: this.temperature,
+          }),
+          signal: controller.signal,
+        });
 
-        const missing =
-          response.status === 404 ||
-          response.status === 410 ||
-          (response.status === 400 &&
-            /(model|engine).*(not found|does not exist|decommission|deprecated|unsupported|retired)/i.test(
-              errorText,
-            ));
+        if (!response.ok) {
+          const errorText = await response.text().catch(() => '');
+          logger.error(
+            `AI API error (model ${model}, attempt ${attempt + 1}): ${response.status} ${errorText}`,
+          );
 
-        this.penalizeModel(model, response.status, missing);
+          const missing =
+            response.status === 404 ||
+            response.status === 410 ||
+            (response.status === 400 &&
+              /(model|engine).*(not found|does not exist|decommission|deprecated|unsupported|retired)/i.test(
+                errorText,
+              ));
+
+          this.penalizeModel(model, response.status, missing);
+
+          // Retry on transient errors (429, 5xx) with exponential backoff
+          const isTransient = response.status === 429 || response.status >= 500;
+          if (isTransient && attempt < MAX_RETRY_ATTEMPTS) {
+            const delay = RETRY_BASE_DELAY_MS * Math.pow(2, attempt);
+            logger.warn(
+              `Retrying model ${model} in ${delay}ms (attempt ${attempt + 1}/${MAX_RETRY_ATTEMPTS + 1})`,
+            );
+            await this.sleep(delay);
+            continue;
+          }
+
+          return {
+            ok: false,
+            missing,
+            error: new Error(
+              `AI API returned status ${response.status} for model ${model}`,
+            ),
+          };
+        }
+
+        const data = (await response.json()) as AIApiResponse;
+        const content = data.choices?.[0]?.message?.content;
+
+        if (!content || typeof content !== 'string') {
+          logger.error(
+            `AI API returned empty or invalid response for model ${model}`,
+          );
+          return {
+            ok: false,
+            missing: false,
+            error: new Error(`AI API returned empty response for model ${model}`),
+          };
+        }
+
+        const latencyMs = Date.now() - startTime;
+        this.recordSuccess(model, latencyMs);
 
         return {
-          ok: false,
-          missing,
-          error: new Error(
-            `AI API returned status ${response.status} for model ${model}`,
-          ),
+          ok: true,
+          response: {
+            content,
+            model: data.model || model,
+            provider: this.baseUrl,
+          },
         };
-      }
-
-      const data = (await response.json()) as AIApiResponse;
-      const content = data.choices?.[0]?.message?.content;
-
-      if (!content || typeof content !== 'string') {
-        // A reasoning model can spend the whole token budget before writing
-        // an answer, leaving content empty.
-        logger.error(
-          `AI API returned empty or invalid response for model ${model}`,
-        );
-        return {
-          ok: false,
-          missing: false,
-          error: new Error(`AI API returned empty response for model ${model}`),
-        };
-      }
-
-      return {
-        ok: true,
-        response: {
-          content,
-          model: data.model || model,
-          provider: this.baseUrl,
-        },
-      };
-    } catch (err) {
-      if (err instanceof Error && err.name === 'AbortError') {
-        logger.error(
-          `AI request timed out after ${this.timeoutMs}ms for model ${model}`,
-        );
-        return {
-          ok: false,
-          missing: false,
-          error: new Error(
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') {
+          logger.error(
+            `AI request timed out after ${this.timeoutMs}ms for model ${model}`,
+          );
+          lastError = new Error(
             `AI request timed out after ${Math.round(
               this.timeoutMs / 1000,
             )}s for model ${model}. ` +
               'Check your AI_API_KEY, AI_MODEL, and AI_API_BASE_URL settings.',
-          ),
-        };
-      }
+          );
+          this.penalizeModel(model, 504, false);
+          if (attempt < MAX_RETRY_ATTEMPTS) {
+            const delay = RETRY_BASE_DELAY_MS * Math.pow(2, attempt);
+            await this.sleep(delay);
+            continue;
+          }
+          return {
+            ok: false,
+            missing: false,
+            error: lastError,
+          };
+        }
 
-      const message = err instanceof Error ? err.message : String(err);
-      logger.error(`AI request failed for model ${model}:`, message);
-      return {
-        ok: false,
-        missing: false,
-        error: err instanceof Error ? err : new Error(message),
-      };
-    } finally {
-      clearTimeout(timeoutId);
+        const message = err instanceof Error ? err.message : String(err);
+        logger.error(`AI request failed for model ${model}:`, message);
+        lastError = err instanceof Error ? err : new Error(message);
+        this.penalizeModel(model, 500, false);
+        if (attempt < MAX_RETRY_ATTEMPTS) {
+          const delay = RETRY_BASE_DELAY_MS * Math.pow(2, attempt);
+          await this.sleep(delay);
+          continue;
+        }
+        return {
+          ok: false,
+          missing: false,
+          error: lastError,
+        };
+      } finally {
+        clearTimeout(timeoutId);
+      }
     }
+
+    return {
+      ok: false,
+      missing: false,
+      error: lastError ?? new Error(`AI request failed for model ${model}`),
+    };
   }
 
   /**
@@ -654,6 +770,34 @@ export class AIClient {
         ].filter((m): m is string => Boolean(m)),
       ),
     ];
+  }
+
+  /**
+   * Get AI client health stats (circuit breaker state, latency, availability).
+   */
+  getHealthStats(): Array<{
+    model: string;
+    failures: number;
+    circuitOpen: boolean;
+    avgLatencyMs: number | null;
+    unavailableUntil: number | null;
+  }> {
+    const models = this.getAvailableModels();
+    return models.map((model) => {
+      const cb = this.circuitBreaker.get(model) ?? { failures: 0, openedAt: 0, lastSuccess: 0 };
+      const history = this.latencyHistory.get(model) ?? [];
+      const avgLatency =
+        history.length > 0 ? history.reduce((a, b) => a + b, 0) / history.length : null;
+      const until = this.unavailableUntil.get(model);
+      return {
+        model,
+        failures: cb.failures,
+        circuitOpen: cb.failures >= CIRCUIT_BREAKER_FAILURE_THRESHOLD && cb.openedAt > 0
+          && Date.now() - cb.openedAt < CIRCUIT_BREAKER_RESET_MS,
+        avgLatencyMs: avgLatency,
+        unavailableUntil: until ?? null,
+      };
+    });
   }
 
   /**

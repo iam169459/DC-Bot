@@ -1,18 +1,23 @@
-# fly.toml app configuration file generated for dc-bot-zzo6ow on 2026-12-01T12:35:15Z
+# fly.toml app configuration file for nexus-bot
 #
 # See https://docs.fly.io/reference/configuration for information about how to use this file.
-#
 
-app = 'dc-bot-zzo6ow'
+app = 'nexus-bot'
 primary_region = 'iad'
 
 [build]
+  dockerfile = 'Dockerfile'
+
 [[mounts]]
-  source = 'data'
+  source = 'nexus_data'
   destination = '/data'
   auto_extend_size_threshold = 80
   auto_extend_size_increment = '1GB'
   auto_extend_size_limit = '10GB'
+
+[env]
+  NODE_ENV = 'production'
+  DATABASE_PATH = '/data/nexus.db'
 
 [http_service]
   internal_port = 3000
@@ -26,3 +31,12 @@ primary_region = 'iad'
   memory = '1gb'
   cpu_kind = 'shared'
   cpus = 1
+
+[checks]
+  [checks.http]
+    type = 'http'
+    method = 'get'
+    path = '/health'
+    interval = '30s'
+    timeout = '10s'
+    restart_limit = 3

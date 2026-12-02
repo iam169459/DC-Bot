@@ -63,6 +63,16 @@ export function createDashboardApp(
   app.post('/auth/logout', logoutHandler);
   app.get('/auth/me', meHandler);
 
+  // Health check (no auth, for uptime monitors / load balancers)
+  app.get('/health', (_req: Request, res: Response) => {
+    res.json({
+      status: 'ok',
+      timestamp: new Date().toISOString(),
+      uptime: process.uptime(),
+      version: '1.0.0',
+    });
+  });
+
   // API routes
   const api = express.Router();
   api.use(limiter(120));
@@ -112,17 +122,21 @@ export function startDashboard(
   client: NexusClient,
   db: Database,
   onSettingsChanged?: (settings: AISettings) => void,
-): Promise<void> {
+): Promise<{ app: Express; server: import('http').Server }> {
   return new Promise((resolve, reject) => {
     try {
       const app = createDashboardApp(client, db, onSettingsChanged);
       const server = app.listen(config.dashboardPort, config.dashboardHost, () => {
         logger.info(`Dashboard listening on http://${config.dashboardHost}:${config.dashboardPort}`);
-        resolve();
+        resolve({ app, server });
       });
       server.on('error', (err) => reject(err));
     } catch (err) {
       reject(err);
     }
   });
+}
+
+export function stopDashboard(server: import('http').Server): void {
+  server.close(() => logger.info('Dashboard server stopped'));
 }

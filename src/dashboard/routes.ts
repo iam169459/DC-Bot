@@ -251,6 +251,22 @@ export function registerDashboardRoutes(
     res.json({ commands });
   });
 
+  // Get AI health stats (circuit breaker, latency, availability)
+  router.get('/ai/health', requireAuth, (_req: Request, res: Response) => {
+    res.json({ models: aiClient.getHealthStats() });
+  });
+
+  // Backup/export all settings and recent logs
+  router.get('/backup/export', requireAuth, (_req: Request, res: Response) => {
+    const settings = getAISettings(db);
+    const logs = getRecentAuditLogs(db, 100);
+    res.json({
+      exportedAt: new Date().toISOString(),
+      settings: publicSettings(settings),
+      logs,
+    });
+  });
+
   // Update endpoints
   router.get('/update/status', requireAuth, (_req: Request, res: Response) => {
     const gitInfo = getGitInfo();
