@@ -2,14 +2,14 @@
 #
 # See https://docs.fly.io/reference/configuration for information about how to use this file.
 
-app = 'nexus-bot'
+app = 'dc-bot-zzo6ow'
 primary_region = 'iad'
 
 [build]
   dockerfile = 'Dockerfile'
 
 [[mounts]]
-  source = 'nexus_data'
+  source = 'vol_vxmok5p6522w38j4'
   destination = '/data'
   auto_extend_size_threshold = 80
   auto_extend_size_increment = '1GB'
