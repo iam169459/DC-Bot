@@ -1,4 +1,4 @@
-# fly.toml app configuration file generated for dc-bot-zzo6ow on 2026-12-01T12:35:15Z
+# fly.toml app configuration file generated for dc-bot-zzo6ow on 2026-12-02T13:45:22Z
 #
 # See https://docs.fly.io/reference/configuration for information about how to use this file.
 #
@@ -7,6 +7,7 @@ app = 'dc-bot-zzo6ow'
 primary_region = 'iad'
 
 [build]
+
 [[mounts]]
   source = 'data'
   destination = '/data'
@@ -17,7 +18,7 @@ primary_region = 'iad'
 [http_service]
   internal_port = 3000
   force_https = true
-  auto_stop_machines = 'stop'
+  auto_stop_machines = 'off'
   auto_start_machines = true
   min_machines_running = 0
   processes = ['app']
