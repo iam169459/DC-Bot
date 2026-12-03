@@ -29,6 +29,12 @@ export const command: BotCommand = {
     const amount = interaction.options.getInteger('amount', true);
     const channel = interaction.channel as TextChannel;
 
+    // Check moderation permission
+    if (!interaction.memberPermissions?.has('ManageMessages')) {
+      await interaction.reply({ content: '❌ You need the Manage Messages permission to purge messages.', ephemeral: true });
+      return;
+    }
+
     if (!channel || !channel.isTextBased()) {
       await interaction.reply({ content: '❌ This command can only be used in a text channel.', ephemeral: true });
       return;
@@ -37,7 +43,7 @@ export const command: BotCommand = {
     await interaction.deferReply({ ephemeral: true });
 
     try {
-      const deleted = await channel.bulkDelete(amount, true);
+      const deleted = await channel.bulkDelete(amount);
       await interaction.editReply(`🗑️ Deleted ${deleted.size} message(s).`);
     } catch (err) {
       await interaction.editReply(`❌ Failed to delete messages: ${err instanceof Error ? err.message : String(err)}`);

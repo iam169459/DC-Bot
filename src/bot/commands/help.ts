@@ -18,8 +18,8 @@ export const command: BotCommand = {
 
     const embed = new EmbedBuilder()
       .setColor(0x8b5cf6)
-      .setTitle('NEXUS BOT — Command Help')
-      .setDescription('AI-powered Discord bot with chat capabilities.');
+      .setTitle('Aira — Command Help')
+      .setDescription('Aira is your sweet and caring AI companion on Discord.');
 
     for (const [category, lines] of byCategory) {
       embed.addFields({ name: category.toUpperCase(), value: lines.join('\n') });

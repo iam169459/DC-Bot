@@ -32,6 +32,12 @@ export const command: BotCommand = {
     const target = interaction.options.getUser('user');
     const reason = interaction.options.getString('reason') ?? 'No reason provided';
 
+    // Check moderation permission
+    if (!interaction.memberPermissions?.has('ModerateMembers')) {
+      await interaction.reply({ content: '❌ You need the Moderate Members permission to warn users.', ephemeral: true });
+      return;
+    }
+
     if (!target) {
       await interaction.reply({ content: '❌ User not found.', ephemeral: true });
       return;
