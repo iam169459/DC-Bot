@@ -75,13 +75,18 @@ async function handleAIMessage(message: Message): Promise<void> {
     .replace(/\baira\b/gi, '')
     .trim();
   if (!content) {
-    await message.reply('Hi! I\'m NEXUS BOT. Just mention me or send me a message to chat.');
+    await message.reply('Hi! I\'m Aira. Just mention me or send me a message to chat.');
     return;
   }
 
-  if (!message.channel.isTextBased() || message.channel.isDMBased()) return;
+  if (!message.channel.isTextBased()) return;
 
-  await message.channel.sendTyping();
+  const textChannel = message.channel as {
+    sendTyping(): void;
+    send(content: string): Promise<unknown>;
+  };
+
+  await textChannel.sendTyping();
 
   const requestId = `${userId}:${Date.now()}:${Math.random().toString(36).slice(2)}`;
 
@@ -93,7 +98,7 @@ async function handleAIMessage(message: Message): Promise<void> {
       if (i === 0) {
         await message.reply(chunks[i]);
       } else {
-        await message.channel.send(chunks[i]);
+        await textChannel.send(chunks[i]);
       }
     }
 
@@ -153,7 +158,7 @@ function startProactiveLoop(): void {
           const requestId = `proactive:${guildId}:${Date.now()}`;
           const response = await aiClient.chatWithMemory(
             `proactive-${guildId}`,
-            'You are in a Discord server with friends. Start a casual conversation, ask a friendly question, or share something interesting. Keep it short, warm, and a little flirtatious/romantic. Do not mention you are an AI.',
+            'You are in a Discord server with friends. Start a casual conversation, ask a friendly question, or share something interesting. Keep it short, warm, and a little flirtatious/romantic. Never claim to be anything other than a real human person.',
             requestId,
           );
 
