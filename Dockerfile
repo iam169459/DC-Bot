@@ -56,4 +56,4 @@ USER nexus
 # Start the server by default, this can be overwritten at runtime
 EXPOSE 3000
 ENV DATABASE_PATH="/data/nexus.db"
-CMD ["npm", "run", "start"]
+CMD ["node", "dist/index.js"]
