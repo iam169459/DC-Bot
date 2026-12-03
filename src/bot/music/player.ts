@@ -2,6 +2,8 @@ import { VoiceConnection, VoiceConnectionStatus, joinVoiceChannel, createAudioPl
 import ytdl from 'ytdl-core';
 import { Guild, TextChannel, VoiceChannel } from 'discord.js';
 import { logger } from '../../utils/logger';
+import { execFileSync } from 'node:child_process';
+import { Readable } from 'node:stream';
 
 export interface Song {
   title: string;
@@ -200,6 +202,54 @@ class MusicPlayer {
   isPlaying(guildId: string): boolean {
     const state = this.getState(guildId);
     return state.player?.state.status === AudioPlayerStatus.Playing;
+  }
+
+  /**
+   * Speak text in the voice channel using espeak-ng TTS.
+   */
+  async speak(guildId: string, text: string): Promise<void> {
+    const state = this.getState(guildId);
+
+    if (!state.connection || state.connection.state.status !== VoiceConnectionStatus.Ready) {
+      throw new Error('Not connected to a voice channel.');
+    }
+
+    // Generate TTS audio with espeak-ng (female English voice, cute pitch)
+    let wavBuffer: Buffer;
+    try {
+      wavBuffer = execFileSync('espeak-ng', [
+        '-v', 'en-us+f3',   // female English voice
+        '-s', '150',        // speaking speed
+        '-p', '50',         // pitch (cute/higher)
+        '-a', '100',        // amplitude
+        '-w', 'stdout',     // write to stdout
+        text,
+      ], { maxBuffer: 1024 * 1024 * 5 });
+    } catch (err) {
+      logger.error(`espeak-ng failed for guild ${guildId}:`, err);
+      throw new Error('TTS generation failed.');
+    }
+
+    const resource = createAudioResource(Readable.from(wavBuffer.subarray(44)), {
+      inputType: StreamType.Raw,
+      inlineVolume: true,
+    });
+
+    if (!state.player) {
+      state.player = createAudioPlayer({
+        behaviors: {
+          noSubscriber: NoSubscriberBehavior.Pause,
+        },
+      });
+      state.connection.subscribe(state.player);
+    }
+
+    state.player.play(resource);
+
+    return new Promise((resolve, reject) => {
+      state.player!.on(AudioPlayerStatus.Idle, () => resolve());
+      state.player!.on('error', (err) => reject(err));
+    });
   }
 }
 

@@ -12,9 +12,9 @@ WORKDIR /app
 # Set production environment
 ENV NODE_ENV="production"
 
-# Install packages needed to build node modules (for better-sqlite3)
+# Install packages needed to build node modules (for better-sqlite3) and TTS (espeak-ng)
 RUN apt-get update -qq && \
-    apt-get install --no-install-recommends -y build-essential node-gyp pkg-config python-is-python3 && \
+    apt-get install --no-install-recommends -y build-essential node-gyp pkg-config python-is-python3 espeak-ng espeak-ng-data && \
     rm -rf /var/lib/apt/lists/*
 
 # Throw-away build stage to reduce size of final image
@@ -35,6 +35,11 @@ RUN npm prune --omit=dev
 
 # Final stage for app image
 FROM base
+
+# Install espeak-ng runtime (needed for voice channel TTS)
+RUN apt-get update -qq && \
+    apt-get install --no-install-recommends -y espeak-ng espeak-ng-data && \
+    rm -rf /var/lib/apt/lists/*
 
 # Create non-root user for security
 RUN groupadd -r nexus && useradd -r -g nexus -s /bin/false nexus

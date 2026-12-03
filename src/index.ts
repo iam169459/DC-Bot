@@ -6,6 +6,7 @@ import { loadCommands } from './bot/loader';
 import { startDashboard, stopDashboard } from './dashboard/server';
 import { aiClient } from './ai/client';
 import { AISettings, getAISettings } from './settings';
+import { musicPlayer } from './bot/music/player';
 import type { Message } from 'discord.js';
 
 const AI_REQUEST_LIMITS = new Map<string, { count: number; resetAt: number }>();
@@ -93,6 +94,15 @@ async function handleAIMessage(message: Message): Promise<void> {
         await message.reply(chunks[i]);
       } else {
         await message.channel.send(chunks[i]);
+      }
+    }
+
+    // Speak in voice channel if Aira is connected
+    if (message.guild && musicPlayer.isConnected(message.guild.id)) {
+      try {
+        await musicPlayer.speak(message.guild.id, response.content);
+      } catch (err) {
+        logger.error(`VC speak error for guild ${message.guild.id}:`, err);
       }
     }
   } catch (err) {

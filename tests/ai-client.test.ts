@@ -79,10 +79,10 @@ describe('AI client', () => {
     const callArgs = fetchMock.mock.calls[0];
     const body = JSON.parse(callArgs[1].body);
     const systemMsg = body.messages.find((m: any) => m.role === 'system');
-    expect(systemMsg.content).toContain('real girl');
+    expect(systemMsg.content).toContain('sweet and caring girl');
     expect(systemMsg.content).toContain('human');
     expect(systemMsg.content).toContain('never claim to be anything other than human');
-    expect(systemMsg.content).toContain('casual slang');
+    expect(systemMsg.content).toContain('sweet slang');
     expect(systemMsg.content).not.toContain('AI');
     expect(systemMsg.content).not.toContain('bot');
     expect(systemMsg.content).not.toContain('assistant');

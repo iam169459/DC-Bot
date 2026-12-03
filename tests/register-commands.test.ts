@@ -41,12 +41,14 @@ describe('Command registration configuration', () => {
     const { loadCommands } = await import('../src/bot/loader');
     const commands = await loadCommands();
 
-    expect(commands.length).toBe(18);
+    expect(commands.length).toBe(20);
     expect(commands.some((c) => c.data.name === 'ping')).toBe(true);
     expect(commands.some((c) => c.data.name === 'help')).toBe(true);
     expect(commands.some((c) => c.data.name === 'rank')).toBe(true);
     expect(commands.some((c) => c.data.name === 'play')).toBe(true);
     expect(commands.some((c) => c.data.name === 'skip')).toBe(true);
+    expect(commands.some((c) => c.data.name === 'join')).toBe(true);
+    expect(commands.some((c) => c.data.name === 'leave')).toBe(true);
     expect(commands.some((c) => c.data.name === 'stop')).toBe(true);
     expect(commands.some((c) => c.data.name === 'pause')).toBe(true);
     expect(commands.some((c) => c.data.name === 'resume')).toBe(true);
