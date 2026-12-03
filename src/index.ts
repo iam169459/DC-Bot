@@ -192,41 +192,34 @@ async function main(): Promise<void> {
   // XP tracking + AI chat on messages
   client.on('messageCreate', async (message) => {
     if (message.author.bot) return;
-    if (!message.guild) return;
-
-    // XP tracking (level up system)
-    try {
-      const result = addXP(db, message.guild.id, message.author.id);
-      if (result?.leveledUp) {
-        await message.channel.send(
-          `🎉 Congratulations <@${message.author.id}>! You reached **level ${result.newLevel}**!`,
-        );
-      }
-    } catch (err) {
-      logger.error('XP tracking error:', err);
-    }
-
-    // AI chat: respond when the bot is mentioned, @aira ai, or the word "aira" is said
-    const isMentioned = message.mentions.users.has(client.user?.id ?? '');
-    const isAiraMentioned = /<@!?\d+>/g.test(message.content) &&
-      /aira\s*ai/i.test(message.content.replace(/<@!?\d+>/g, ''));
-    const saysAira = /\baira\b/i.test(message.content);
-
-    if (isMentioned || isAiraMentioned || saysAira) {
+    // XP tracking (level up system) — guilds only
+    if (message.guild) {
       try {
-        await handleAIMessage(message);
+        const result = addXP(db, message.guild.id, message.author.id);
+        if (result?.leveledUp) {
+          await message.channel.send(
+            `🎉 Congratulations <@${message.author.id}>! You reached **level ${result.newLevel}**!`,
+          );
+        }
       } catch (err) {
-        logger.error('AI message handler error:', err);
+        logger.error('XP tracking error:', err);
       }
     }
 
-    // Track last user message time for proactive AGI
-    const guildId = message.guild?.id;
-    if (guildId) {
+    // AI chat: respond to every message like a real person would
+    try {
+      await handleAIMessage(message);
+    } catch (err) {
+      logger.error('AI message handler error:', err);
+    }
+
+    // Track last user message time for proactive AGI (guilds and DMs)
+    const trackId = message.guild?.id ?? message.channelId ?? message.author.id;
+    if (trackId) {
       const now = Date.now();
-      const entry = lastUserMessageTime.get(guildId) ?? { lastMessage: 0, lastProactive: 0 };
+      const entry = lastUserMessageTime.get(trackId) ?? { lastMessage: 0, lastProactive: 0 };
       entry.lastMessage = now;
-      lastUserMessageTime.set(guildId, entry);
+      lastUserMessageTime.set(trackId, entry);
     }
   });
 

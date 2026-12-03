@@ -79,10 +79,12 @@ describe('AI client', () => {
     const callArgs = fetchMock.mock.calls[0];
     const body = JSON.parse(callArgs[1].body);
     const systemMsg = body.messages.find((m: any) => m.role === 'system');
-    expect(systemMsg.content).toContain('SHORT');
-    expect(systemMsg.content).toContain('1-2 sentences');
-    expect(systemMsg.content).toContain('under 100 characters');
-    expect(systemMsg.content).toContain('casual abbreviations');
+    expect(systemMsg.content).toContain('real person');
+    expect(systemMsg.content).toContain('casual');
+    expect(systemMsg.content).toContain('conversational');
+    expect(systemMsg.content).toContain('natural');
+    expect(systemMsg.content).toContain('close friends');
+    expect(systemMsg.content).toContain('casual slang');
     expect(response.content).toBe('hi!');
   });
 
